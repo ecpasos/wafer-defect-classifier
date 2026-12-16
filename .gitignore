@@ -1,0 +1,9 @@
+# Dataset: 235 MB, over GitHub's 100 MB file limit
+*.pkl
+
+# Local-only leftovers (original submission zip, early scratch notebook)
+archive/
+
+.ipynb_checkpoints/
+__pycache__/
+.venv/
