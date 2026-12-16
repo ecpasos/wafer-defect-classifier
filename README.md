@@ -6,33 +6,35 @@ Mini project for EE 267, San José State University, Fall 2025. By Eugenio Pasos
 
 ## The problem
 
-About 94% of the 14,366 wafers have no defect, and some defect types have only a handful of examples (16 for Near-full). A first model reached 97% accuracy but found none of the Scratch, Edge-Ring, or Near-full wafers.
+About 94% of the 14,366 wafers have no defect, and some defect types have only a handful of examples (16 for Near-full). A model can score over 90% accuracy by always answering "none", so accuracy alone says little.
 
-The final model makes two main changes:
+## Approach
 
-- **Balanced data.** "None" is cut to 600 samples, and rare defects are oversampled to 200 each, with random flips, rotation, and noise during training.
-- **More detail kept.** The second pooling layer is removed, so feature maps stay at 13×13 and thin scratches are not averaged away.
+- **Clean split.** Exact duplicate images are removed, leaving 11,206 unique wafers. The data is split into training, validation, and test sets before any resampling.
+- **Balanced training data.** In the training set only, "none" is cut to 3,000 samples and each defect is oversampled to 800, with random flips, rotation, and noise.
+- **More detail kept.** There is only one pooling layer, so feature maps stay at 13×13 and thin scratches are not averaged away.
 
 ## Results
 
-Test accuracy on the balanced data: **80.85%**.
+Tested on 2,242 wafers the model never saw, with the original class balance. Macro F1 averages all classes equally, so it reflects the rare defects.
+
+| | Test accuracy | Macro F1 |
+| :-- | --: | --: |
+| Earlier training settings | 90.1% | 0.676 |
+| **Current model** | **95.9%** | **0.749** |
 
 | Class | Precision | Recall | F1 | Test samples |
 | :-- | --: | --: | --: | --: |
-| Center | 0.84 | 0.87 | 0.85 | 30 |
-| Edge-Loc | 0.89 | 0.55 | 0.68 | 44 |
-| Edge-Ring | 0.94 | 0.97 | 0.95 | 30 |
-| Loc | 0.67 | 0.64 | 0.66 | 45 |
-| Near-full | 1.00 | 0.67 | 0.80 | 30 |
-| Random | 0.67 | 1.00 | 0.80 | 30 |
-| Scratch | 0.73 | 0.63 | 0.68 | 30 |
-| None | 0.84 | 0.99 | 0.91 | 90 |
+| Center | 0.49 | 1.00 | 0.65 | 17 |
+| Edge-Loc | 0.79 | 0.71 | 0.75 | 52 |
+| Edge-Ring | 1.00 | 0.60 | 0.75 | 5 |
+| Loc | 0.79 | 0.69 | 0.74 | 55 |
+| Near-full | 1.00 | 1.00 | 1.00 | 2 |
+| Random | 0.85 | 0.92 | 0.88 | 12 |
+| Scratch | 0.16 | 0.50 | 0.24 | 12 |
+| None | 0.99 | 0.98 | 0.98 | 2,087 |
 
-## Limitations
-
-`main.py` oversamples the rare classes **before** splitting into training and test sets. Copies of the same wafer can land in both, so scores for Center, Edge-Ring, Near-full, Random, and Scratch are likely too high. Splitting first and oversampling only the training set would fix this. The 97% and 80.85% figures also come from different test sets, so they are not directly comparable.
-
-The single Donut wafer is dropped, since one example cannot be split.
+Scratch is still the hardest class: the model finds half of them and raises 32 false alarms. Scores for the rarest classes rest on very few test wafers. The single Donut wafer is dropped, since one example cannot be split.
 
 ## Run it
 
@@ -49,8 +51,9 @@ python table.py   # plot the confusion matrix and class distribution
 | File | Contents |
 | :-- | :-- |
 | `main.py` | Final model: balancing, training, and evaluation |
-| `table.py` | Plots for the report (the confusion matrix values are typed in from the final run) |
+| `table.py` | Plots the confusion matrix and class distribution |
+| `confusion_matrix.csv` | Test results saved by `main.py` |
 | `experiments/` | Earlier versions, kept for reference (`main3.py` is unfinished and does not run as is) |
-| `docs/` | Project report and slides |
+| `docs/` | Original course report and slides (their results are from an earlier version of the code) |
 
 ChatGPT and Gemini were used to help write the code and report.

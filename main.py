@@ -3,10 +3,13 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
-from sklearn.utils import resample, class_weight
+from sklearn.utils import resample
 import tensorflow as tf
-from tensorflow.keras import layers, models, regularizers
+from tensorflow.keras import callbacks, layers, models, regularizers
 from sklearn.metrics import confusion_matrix, classification_report
+
+tf.keras.utils.set_random_seed(42)
+
 # ---------------------------
 # 1. Load and Clean Data
 # ---------------------------
@@ -18,66 +21,60 @@ df["labels"] = df["labels"].apply(
 )
 df = df[df["labels"] != "Donut"].reset_index(drop=True)
 
-# ---------------------------
-# STRATEGY 1: Balanced Upsampling/Downsampling
-# ---------------------------
-# We want roughly 500 'none' and ~200 of EACH defect type.
-# This gives the model repeated exposure to the rare defects.
-
-df_balanced_list = []
-target_defect_count = 200  # Upsample defects to this number
-target_none_count = 600    # Downsample none to this number
-
-unique_labels = df["labels"].unique()
-
-for label in unique_labels:
-    df_subset = df[df["labels"] == label]
-    n_samples = len(df_subset)
-    
-    if label == "none":
-        # Downsample 'none'
-        df_resampled = resample(df_subset, replace=False, n_samples=target_none_count, random_state=42)
-    else:
-        # Upsample defects (replace=True allows duplication)
-        # If a class has > target, use all of them (don't downsample defects)
-        if n_samples < target_defect_count:
-            df_resampled = resample(df_subset, replace=True, n_samples=target_defect_count, random_state=42)
-        else:
-            df_resampled = df_subset
-            
-    df_balanced_list.append(df_resampled)
-
-df_balanced = pd.concat(df_balanced_list)
-# Shuffle the dataset
-df_balanced = df_balanced.sample(frac=1, random_state=42).reset_index(drop=True)
-
-print("Balanced Distribution:")
-print(df_balanced["labels"].value_counts())
-
-# Stack images
-images = np.stack(df_balanced["images"].values)
-labels_str = df_balanced["labels"].values
+# The dataset contains exact copies of some wafer maps. Keep one of each so the
+# same image can never be in both the training and test sets.
+image_keys = df["images"].apply(lambda x: np.asarray(x, dtype="float32").tobytes())
+df = df[~image_keys.duplicated()].reset_index(drop=True)
+print(f"Unique wafers: {len(df)}")
 
 # ---------------------------
-# 2. Preprocess
+# 2. Preprocess and Split
 # ---------------------------
+images = np.stack(df["images"].values).astype("float32")
 if images.ndim == 4 and images.shape[1] in (1, 3):
     images = np.transpose(images, (0, 2, 3, 1))
 
 # Normalize
 if images.max() > 2:
-    images = images.astype("float32") / 255.0
-else:
-    images = images.astype("float32")
+    images = images / 255.0
 
 # Encode
 label_encoder = LabelEncoder()
-labels = label_encoder.fit_transform(labels_str)
+labels = label_encoder.fit_transform(df["labels"].values)
 num_classes = len(label_encoder.classes_)
 
+# Split BEFORE resampling. The validation and test sets keep the original
+# class balance and share no wafers with the training set.
 X_train, X_test, y_train, y_test = train_test_split(
-    images, labels, test_size=0.15, random_state=42, stratify=labels
+    images, labels, test_size=0.2, random_state=42, stratify=labels
 )
+X_train, X_val, y_train, y_val = train_test_split(
+    X_train, y_train, test_size=0.2, random_state=42, stratify=y_train
+)
+
+# ---------------------------
+# STRATEGY 1: Balanced Upsampling/Downsampling (training set only)
+# ---------------------------
+# This gives the model repeated exposure to the rare defects.
+target_defect_count = 800  # Upsample defects to this number
+target_none_count = 3000   # Downsample none to this number
+none_idx = label_encoder.transform(["none"])[0]
+
+balanced_indices = []
+for label in np.unique(y_train):
+    class_indices = np.where(y_train == label)[0]
+    is_none = label == none_idx
+    balanced_indices.append(resample(
+        class_indices,
+        replace=not is_none,  # only defects are duplicated
+        n_samples=target_none_count if is_none else target_defect_count,
+        random_state=42,
+    ))
+balanced_indices = np.random.permutation(np.concatenate(balanced_indices))
+X_train, y_train = X_train[balanced_indices], y_train[balanced_indices]
+
+print("Balanced Training Distribution:")
+print(pd.Series(label_encoder.inverse_transform(y_train)).value_counts())
 
 # ---------------------------
 # 3. Improved Model Architecture
@@ -88,7 +85,8 @@ X_train, X_test, y_train, y_test = train_test_split(
 
 data_augmentation = models.Sequential([
     layers.RandomFlip("horizontal_and_vertical"),
-    layers.RandomRotation(0.2),
+    # "nearest" keeps the rotated pixels as clean die values
+    layers.RandomRotation(0.2, fill_mode="nearest", interpolation="nearest"),
     # Add slight noise to prevent over-memorizing the upsampled images
     layers.GaussianNoise(0.05) 
 ])
@@ -131,10 +129,14 @@ model.compile(
 history = model.fit(
     X_train,
     y_train,
-    validation_split=0.2,
-    epochs=35, 
-    batch_size=32,
-    verbose=1,
+    validation_data=(X_val, y_val),
+    epochs=80,
+    batch_size=64,
+    verbose=2,
+    callbacks=[
+        callbacks.ReduceLROnPlateau(monitor="val_loss", factor=0.5, patience=5),
+        callbacks.EarlyStopping(monitor="val_loss", patience=12, restore_best_weights=True),
+    ],
 )
 
 # ---------------------------
@@ -150,7 +152,9 @@ print("\nClassification Report:")
 print(classification_report(
     y_test, 
     y_pred, 
-    target_names=label_encoder.classes_
+    target_names=label_encoder.classes_,
+    digits=3,
+    zero_division=0,
 ))
 
 # ---------------------------
@@ -165,3 +169,6 @@ print(f"\nNumber of False Positive Scratches: {len(false_positives)}")
 cm = confusion_matrix(y_test, y_pred)
 print("\nConfusion Matrix:")
 print(cm)
+
+# Saved for table.py
+pd.DataFrame(cm, index=label_encoder.classes_, columns=label_encoder.classes_).to_csv("confusion_matrix.csv")

@@ -1,22 +1,15 @@
+import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-# 1. Define the Confusion Matrix Data
+# 1. Load the Confusion Matrix saved by main.py
 # Rows = True Labels, Columns = Predicted Labels
-cm_data = np.array([
-    [26,  0,  0,  2,  0,  0,  0,  2], # Center
-    [ 0, 24,  2,  8,  0,  2,  0,  8], # Edge-Loc
-    [ 0,  0, 29,  0,  0,  0,  0,  1], # Edge-Ring
-    [ 4,  3,  0, 29,  0,  3,  6,  0], # Loc
-    [ 0,  0,  0,  0, 20, 10,  0,  0], # Near-full
-    [ 0,  0,  0,  0,  0, 30,  0,  0], # Random
-    [ 1,  0,  0,  4,  0,  0, 19,  6], # Scratch
-    [ 0,  0,  0,  0,  0,  0,  1, 89]  # None
-])
+cm = pd.read_csv("confusion_matrix.csv", index_col=0)
+cm_data = cm.values
 
-# 2. Define Class Names
-classes = ['Center', 'Edge-Loc', 'Edge-Ring', 'Loc', 'Near-full', 'Random', 'Scratch', 'None']
+# 2. Class Names
+classes = list(cm.columns)
 
 # 3. Plot the Confusion Matrix
 plt.figure(figsize=(10, 8))
